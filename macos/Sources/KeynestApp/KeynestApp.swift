@@ -142,7 +142,9 @@ private struct SettingsView: View {
             Section {
                 Text("Keynest \(appVersion) · 本地实验版\n仅在你点击额度查询时访问对应平台的官方接口。尚未经过独立安全审计。").font(.footnote).foregroundStyle(.secondary)
             }
-        }.formStyle(.grouped).padding(12).frame(width: 520, height: 510)
+        // Size to content: a fixed height clipped long Touch ID messages
+        // behind an unexpected scroll area.
+        }.formStyle(.grouped).scrollDisabled(true).padding(12).frame(width: 520).fixedSize(horizontal: false, vertical: true)
             .task { await model.refreshBiometricStatus() }
     }
 }

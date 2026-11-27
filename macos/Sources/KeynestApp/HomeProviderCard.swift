@@ -57,6 +57,11 @@ struct HomeProviderCard: View {
         .onChange(of: model.isLocked) { _, locked in
             if locked { showingAll = false }
         }
+        // "编辑" inside the popover opens a sheet; the popover must not stay
+        // floating beside the editor for a credential being changed.
+        .onChange(of: model.presentingEditor) { _, presented in
+            if presented { showingAll = false }
+        }
     }
 
     private var allCredentials: some View {
