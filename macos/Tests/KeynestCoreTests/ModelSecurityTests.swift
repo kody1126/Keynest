@@ -130,4 +130,20 @@ final class ModelSecurityTests: XCTestCase {
         XCTAssertEqual(repeated.tools, merged.tools)
         XCTAssertEqual(repeated.entries, merged.entries)
     }
+
+    func testCapacityLimitIsReportedAsALimitNotAsFileDamage() throws {
+        let full = VaultDocument(entries: (0..<2000).map { index in
+            SecretEntry(name: "Capacity fixture \(index)", secret: "fake-capacity-key-\(index)",
+                        createdAt: timestamp, updatedAt: timestamp)
+        })
+        let expected = VaultError.invalidField("密钥库最多保存 2000 把密钥和 100 个工具，本次更改未保存。")
+        XCTAssertThrowsError(try full.merging(VaultDocument(entries: [entry()]))) { error in
+            XCTAssertEqual(error as? VaultError, expected)
+        }
+        var overfull = full; overfull.entries.append(entry())
+        let session = try VaultCodec.createSession(password: "fixture-capacity-password")
+        XCTAssertThrowsError(try VaultCodec.encrypt(overfull, session: session)) { error in
+            XCTAssertEqual(error as? VaultError, expected)
+        }
+    }
 }

@@ -10,7 +10,10 @@ import AppKit
                 .tint(Color.accentColor)
                 .sheet(isPresented: $model.presentingRestore) { RestoreSheet().environmentObject(model) }
                 .sheet(isPresented: $model.presentingPasswordChange) { PasswordChangeSheet().environmentObject(model) }
-                .alert("未能完成操作", isPresented: Binding(get: { model.errorMessage != nil }, set: { if !$0 { model.errorMessage = nil } })) {
+                // An alert cannot appear above these sheets on macOS; they show
+                // the same error inline, so the alert must not queue behind them.
+                .alert("未能完成操作", isPresented: Binding(get: { model.errorMessage != nil && !model.presentingRestore && !model.presentingPasswordChange },
+                                                       set: { if !$0 { model.errorMessage = nil } })) {
                     Button("好", role: .cancel) { model.errorMessage = nil }
                 } message: { Text(model.errorMessage ?? "") }
         }
@@ -53,8 +56,9 @@ private struct RestoreSheet: View {
             Text(model.isInitialized ? "输入备份的主密码。条目会合并到当前密钥库，现有记录不会被覆盖。" : "输入备份的主密码。恢复后，继续使用这个密码解锁密钥库。")
                 .foregroundStyle(.secondary)
             SecureField("备份的主密码", text: $password).textFieldStyle(.roundedBorder)
-            HStack { Spacer(); Button("取消") { password = ""; model.cancelRestore() }.keyboardShortcut(.cancelAction)
-                Button(model.busy ? "正在导入…" : "导入") { let value = password; password = ""; Task { await model.restore(password: value) } }.keyboardShortcut(.defaultAction).disabled(password.isEmpty || model.busy)
+            if let message = model.errorMessage { SheetErrorLabel(message: message) }
+            HStack { Spacer(); Button("取消") { password = ""; model.errorMessage = nil; model.cancelRestore() }.keyboardShortcut(.cancelAction)
+                Button(model.busy ? "正在导入…" : "导入") { let value = password; password = ""; model.errorMessage = nil; Task { await model.restore(password: value) } }.keyboardShortcut(.defaultAction).disabled(password.isEmpty || model.busy)
             }
         }.padding(28).frame(width: 420).onDisappear { password = ""; model.cancelRestore() }
     }
@@ -72,10 +76,16 @@ private struct PasswordChangeSheet: View {
             SecureField("当前主密码", text: $oldPassword).textFieldStyle(.roundedBorder)
             SecureField("新主密码", text: $newPassword).textFieldStyle(.roundedBorder)
             SecureField("再次输入新主密码", text: $confirmation).textFieldStyle(.roundedBorder)
-            HStack { Spacer(); Button("取消") { model.presentingPasswordChange = false }.keyboardShortcut(.cancelAction).disabled(model.busy)
+            if !newPassword.isEmpty && newPassword.count < 12 {
+                Text("新密码至少需要 12 个字符。").font(.caption).foregroundStyle(.secondary)
+            } else if !confirmation.isEmpty && newPassword != confirmation {
+                Text("两次输入的新密码不一致。").font(.caption).foregroundStyle(.secondary)
+            }
+            if let message = model.errorMessage { SheetErrorLabel(message: message) }
+            HStack { Spacer(); Button("取消") { model.errorMessage = nil; model.presentingPasswordChange = false }.keyboardShortcut(.cancelAction).disabled(model.busy)
                 Button(model.busy ? "正在更新…" : "更新密码") {
                     let old = oldPassword, new = newPassword
-                    oldPassword = ""; newPassword = ""; confirmation = ""
+                    oldPassword = ""; newPassword = ""; confirmation = ""; model.errorMessage = nil
                     Task { await model.replacePassword(old: old, new: new) }
                 }.keyboardShortcut(.defaultAction).disabled(oldPassword.isEmpty || newPassword.count < 12 || newPassword != confirmation || model.busy)
             }
@@ -85,7 +95,20 @@ private struct PasswordChangeSheet: View {
     }
 }
 
+private struct SheetErrorLabel: View {
+    let message: String
+    var body: some View {
+        Label(message, systemImage: "exclamationmark.circle")
+            .font(.callout).foregroundStyle(.red)
+            .fixedSize(horizontal: false, vertical: true)
+            .accessibilityIdentifier("keynest.sheet.error")
+    }
+}
+
 private struct SettingsView: View {
+    private var appVersion: String {
+        Bundle.main.object(forInfoDictionaryKey: "CFBundleShortVersionString") as? String ?? "开发版"
+    }
     @EnvironmentObject var model: AppModel
     var body: some View {
         Form {
@@ -105,7 +128,7 @@ private struct SettingsView: View {
                     Text(message).font(.caption).foregroundStyle(.secondary)
                 }
                 LabeledContent("存储方式", value: "本机加密文件 · 无云端账户")
-                LabeledContent("自动锁定", value: "闲置 10 分钟或系统休眠")
+                LabeledContent("自动锁定", value: "闲置 10 分钟、锁屏或系统休眠")
                 LabeledContent("剪贴板", value: "60 秒后清除本次复制内容")
                 LabeledContent("密钥显示", value: "20 秒后自动隐藏")
             }
@@ -117,7 +140,7 @@ private struct SettingsView: View {
                 }
             }
             Section {
-                Text("Keynest 0.12.0 · 本地实验版\n仅在你点击额度查询时访问对应平台的官方接口。尚未经过独立安全审计。").font(.footnote).foregroundStyle(.secondary)
+                Text("Keynest \(appVersion) · 本地实验版\n仅在你点击额度查询时访问对应平台的官方接口。尚未经过独立安全审计。").font(.footnote).foregroundStyle(.secondary)
             }
         }.formStyle(.grouped).padding(12).frame(width: 520, height: 510)
             .task { await model.refreshBiometricStatus() }

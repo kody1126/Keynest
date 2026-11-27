@@ -155,7 +155,9 @@ struct QuickAddSheet: View {
     private func save() {
         guard hasSecret else { return }
         do {
-            let result = try draft.validated()
+            var candidate = draft
+            candidate.secret = candidate.secret.trimmingCharacters(in: .whitespacesAndNewlines)
+            let result = try candidate.validated()
             try onSave(result)
             draft.secret = ""
             validationMessage = nil

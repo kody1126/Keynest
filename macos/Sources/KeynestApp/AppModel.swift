@@ -42,6 +42,9 @@ enum CopyFeedback: Equatable { case secret(UUID), address(UUID) }
     @Published var presentingPasswordChange = false
     @Published private(set) var biometricStatus: BiometricStatus = .unavailable("正在检查 Touch ID…")
     @Published var biometricMessage: String?
+    /// Set when the vault directory or the single-instance lock is unavailable.
+    /// Every vault action is impossible until relaunch, so the UI must say so.
+    @Published private(set) var startupError: String?
 
     private var biometricAccess: (any BiometricVaultAccessing)?
     private var automaticBiometricAttemptPending = true
@@ -89,11 +92,15 @@ enum CopyFeedback: Equatable { case secret(UUID), address(UUID) }
     var environmentOptions: [String] { Array(Set(entries.filter(includes).map(\.environment))).sorted() }
     var filteredEntries: [SecretEntry] {
         let query = searchText.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Resolve tool names once, instead of sorting every tool for every entry
+        // on each render; cheap filters run before building the search haystack.
+        let toolNames = Dictionary(tools.map { ($0.id, $0.name) }, uniquingKeysWith: { first, _ in first })
         return entries.filter { entry in
+            guard includes(entry), environmentFilter == nil || entry.environment == environmentFilter else { return false }
+            if query.isEmpty { return true }
             let haystack = [entry.name, entry.provider, entry.notes, entry.website, entry.baseURL,
-                            entry.environment, entry.accountLabel] + entry.tags + tools(for: entry).map(\.name)
-            return includes(entry) && (environmentFilter == nil || entry.environment == environmentFilter) &&
-                (query.isEmpty || haystack.contains { $0.localizedStandardContains(query) })
+                            entry.environment, entry.accountLabel] + entry.tags + entry.toolIDs.compactMap { toolNames[$0] }
+            return haystack.contains { $0.localizedStandardContains(query) }
         }.sorted { lhs, rhs in
             if lhs.isFavorite != rhs.isFavorite { return lhs.isFavorite }
             return lhs.updatedAt > rhs.updatedAt
@@ -174,7 +181,8 @@ enum CopyFeedback: Equatable { case secret(UUID), address(UUID) }
                 UserDefaults.standard.set(DemoVault.catalogRevision, forKey: "KeynestDemoCatalogRevision")
             }
             isInitialized = store.exists
-        } catch { errorMessage = friendly(error) }
+        // Shown inline on the access screen; an extra alert would repeat it.
+        } catch { startupError = friendly(error) }
         timer = Timer.scheduledTimer(withTimeInterval: 5, repeats: true) { [weak self] _ in
             Task { @MainActor in self?.checkIdle() }
         }
@@ -186,6 +194,10 @@ enum CopyFeedback: Equatable { case secret(UUID), address(UUID) }
                 Task { @MainActor in self?.lock() }
             })
         }
+        // Locking the screen neither sleeps the Mac nor resigns the session.
+        observers.append(DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
+            Task { @MainActor in self?.lock() }
+        })
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
             MainActor.assumeIsolated { self?.lock() }
         })
@@ -551,7 +563,11 @@ enum CopyFeedback: Equatable { case secret(UUID), address(UUID) }
             var next = entries; next[index].quota = result
             try persist(next)
         } catch {
-            if generation == epoch { syncErrors[entry.id] = friendly(error) }
+            // Editing the credential cancels its in-flight query on purpose.
+            // That is not a failure worth reporting next to the new values.
+            if generation == epoch, (error as? QuotaError) != .cancelled, !(error is CancellationError) {
+                syncErrors[entry.id] = friendly(error)
+            }
         }
     }
     func exportBackup() {
@@ -559,7 +575,10 @@ enum CopyFeedback: Equatable { case secret(UUID), address(UUID) }
         do {
             try requireUnlocked()
             let panel = NSSavePanel()
-            panel.title = "导出加密备份"; panel.nameFieldStringValue = "Keynest-\(Date.now.formatted(.iso8601.year().month().day().dateSeparator(.dash))).keynest"
+            panel.title = "导出加密备份"
+            // ISO 8601 defaults to UTC; name the backup by the user's local day.
+            let day = Date.now.formatted(Date.ISO8601FormatStyle(timeZone: .current).year().month().day().dateSeparator(.dash))
+            panel.nameFieldStringValue = "Keynest-\(day).keynest"
             panel.allowedContentTypes = [UTType(filenameExtension: "keynest") ?? .data]
             panel.message = "备份仍需当前主密码才能打开，请妥善保管。"
             guard panel.runModal() == .OK, let url = panel.url else { return }

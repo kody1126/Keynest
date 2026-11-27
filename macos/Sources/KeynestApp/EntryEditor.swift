@@ -3,6 +3,9 @@ import KeynestCore
 
 struct EntryEditor: View {
     private let original: SecretEntry
+    // Frozen at presentation: the parent clears editingEntry on save, which
+    // re-initializes this view during the dismiss animation.
+    @State private var isNew: Bool
     private let tools: [ToolGroup]
     private let allowsQuotaQueries: Bool
     let onSave: (SecretEntry) throws -> Void
@@ -16,9 +19,12 @@ struct EntryEditor: View {
     private enum Field { case name, secret }
     @FocusState private var focusedField: Field?
 
-    init(entry: SecretEntry, tools: [ToolGroup] = [], allowsQuotaQueries: Bool = true,
+    init(entry: SecretEntry, isNew: Bool? = nil, tools: [ToolGroup] = [], allowsQuotaQueries: Bool = true,
          onSave: @escaping (SecretEntry) throws -> Void, onCancel: @escaping () -> Void) {
         self.original = entry
+        // Prefilled drafts (custom API, quick add → full editor) have a name
+        // but are still new; callers that know the vault decide explicitly.
+        _isNew = State(initialValue: isNew ?? entry.name.isEmpty)
         self.tools = tools
         self.allowsQuotaQueries = allowsQuotaQueries
         self.onSave = onSave
@@ -56,7 +62,7 @@ struct EntryEditor: View {
             HStack(spacing: 11) {
                 ProviderIcon(preset: ProviderPreset.match(provider: draft.provider), fallbackSymbol: "key.horizontal", size: 36)
                 VStack(alignment: .leading, spacing: 3) {
-                    Text(original.name.isEmpty ? "添加密钥" : "编辑密钥")
+                    Text(isNew ? "添加密钥" : "编辑密钥")
                         .font(.headline)
                     Text(draft.provider.isEmpty ? "选择平台或填写自定义提供商" : draft.provider)
                         .font(.caption).foregroundStyle(.secondary)
@@ -285,6 +291,9 @@ struct EntryEditor: View {
 
     private func save() {
         var result = draft
+        // Pasted keys often carry a stray space; it would break every client
+        // that receives the copied key and is rejected by quota queries.
+        result.secret = result.secret.trimmingCharacters(in: .whitespacesAndNewlines)
         result.tags = tagsText
             .components(separatedBy: CharacterSet(charactersIn: ",，"))
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }

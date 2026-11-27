@@ -421,7 +421,12 @@ public struct VaultDocument: Codable, Sendable {
     }
 
     internal func validated() throws -> VaultDocument {
-        guard (1...5).contains(version), entries.count <= 2000, tools.count <= 100 else { throw VaultError.invalidFormat }
+        guard (1...5).contains(version) else { throw VaultError.invalidFormat }
+        // Reaching a capacity limit by adding or merging is not file damage.
+        // Decrypt still reports every payload failure as invalidFormat.
+        guard entries.count <= 2000, tools.count <= 100 else {
+            throw VaultError.invalidField("密钥库最多保存 2000 把密钥和 100 个工具，本次更改未保存。")
+        }
         var toolIdentifiers = Set<UUID>()
         let validatedTools = try tools.map { tool in
             guard toolIdentifiers.insert(tool.id).inserted else { throw VaultError.invalidFormat }

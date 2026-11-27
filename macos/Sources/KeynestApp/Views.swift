@@ -35,6 +35,7 @@ struct MainView: View {
         .sheet(isPresented: $model.presentingEditor) {
             EntryEditor(
                 entry: model.editingEntry ?? SecretEntry(),
+                isNew: !model.entries.contains { $0.id == model.editingEntry?.id },
                 tools: model.sortedTools,
                 allowsQuotaQueries: !model.isDemo,
                 onSave: { entry in
@@ -98,7 +99,7 @@ private struct VaultAccessView: View {
                 .frame(width: 78, height: 78)
                 .accessibilityHidden(true)
                 .padding(.bottom, 18)
-            Text(model.isDemo ? "Keynest 演示版" : model.isInitialized ? "解锁 Keynest" : "创建你的密钥库")
+            Text(model.startupError != nil ? "无法打开密钥库" : model.isDemo ? "Keynest 演示版" : model.isInitialized ? "解锁 Keynest" : "创建你的密钥库")
                 .font(.title2.weight(.semibold))
             Text(model.biometricEnabled ? "使用 Touch ID，打开本机保存的 API 与密钥。" : model.isDemo ? "按工具整理多把密钥，体验搜索与本地取用。" : model.isInitialized ? "输入主密码，打开你的 API 与密钥收藏。" : "把工具要用的 API 密钥放在一起，随时在本地取用。")
                 .foregroundStyle(.secondary)
@@ -106,6 +107,13 @@ private struct VaultAccessView: View {
                 .padding(.bottom, 27)
 
             VStack(alignment: .leading, spacing: 13) {
+                if let startupError = model.startupError {
+                    Label("\(startupError) 请处理后重新打开 Keynest。", systemImage: "exclamationmark.triangle")
+                        .font(.callout)
+                        .foregroundStyle(.red)
+                        .fixedSize(horizontal: false, vertical: true)
+                        .accessibilityIdentifier("keynest.startup.error")
+                }
                 if model.isInitialized && model.biometricEnabled && !usePassword {
                     Button { Task { await model.unlockWithBiometrics() } } label: {
                         HStack(spacing: 10) {
@@ -167,13 +175,13 @@ private struct VaultAccessView: View {
                 .buttonStyle(.borderedProminent)
                 .controlSize(.large)
                 .keyboardShortcut(.defaultAction)
-                .disabled(model.busy || password.isEmpty)
+                .disabled(model.busy || password.isEmpty || model.startupError != nil)
                 .padding(.top, 3)
                 if !model.isInitialized {
                     Button("从加密备份恢复…") { model.importBackup() }
                         .buttonStyle(.link)
                         .frame(maxWidth: .infinity)
-                        .disabled(model.busy)
+                        .disabled(model.busy || model.startupError != nil)
                         .padding(.top, 4)
                 }
                 if model.biometricEnabled {
@@ -216,7 +224,8 @@ private struct VaultAccessView: View {
     }
 
     private func submit() {
-        guard !model.busy else { return }
+        // Return in the password field bypasses the disabled button.
+        guard !model.busy, model.startupError == nil else { return }
         validationMessage = nil
         if !model.isInitialized {
             guard password.count >= 12 else {

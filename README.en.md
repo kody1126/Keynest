@@ -122,7 +122,7 @@ The entire vault is encrypted with **AES-256-GCM**. Its encryption key is derive
 - No cloud account is required, and Keynest does not initiate vault uploads or synchronization.
 - Supported Macs can unlock with Touch ID, with your master password available as a fallback.
 - Export encrypted backups locally, or merge entries from a backup into your existing vault.
-- The vault locks after 10 minutes of inactivity or when your Mac sleeps.
+- The vault locks after 10 minutes of inactivity, when the screen locks, or when your Mac sleeps.
 - Universal Clipboard synchronization is disabled for each copy. Keynest clears it after 60 seconds without replacing anything you copy afterward; third-party clipboard tools may still retain a copy.
 - Quota queries must be enabled explicitly and refreshed manually. They currently support selected balance or usage information from DeepSeek, SiliconFlow, and OpenRouter. **There is no real-time quota synchronization across all providers.**
 
