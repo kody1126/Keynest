@@ -291,9 +291,11 @@ struct EntryEditor: View {
 
     private func save() {
         var result = draft
-        // Pasted keys often carry a stray space; it would break every client
-        // that receives the copied key and is rejected by quota queries.
-        result.secret = result.secret.trimmingCharacters(in: .whitespacesAndNewlines)
+        // Normalize newly entered keys, but preserve an existing credential
+        // byte-for-byte when the user only edits its name or other metadata.
+        if isNew || result.secret != original.secret {
+            result.secret = result.secret.trimmingCharacters(in: .whitespacesAndNewlines)
+        }
         result.tags = tagsText
             .components(separatedBy: CharacterSet(charactersIn: ",，"))
             .map { $0.trimmingCharacters(in: .whitespacesAndNewlines) }

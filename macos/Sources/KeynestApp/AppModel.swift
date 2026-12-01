@@ -65,6 +65,9 @@ enum CopyFeedback: Equatable { case secret(UUID), address(UUID) }
     private var quotaTasks: [UUID: Task<QuotaSnapshot, Error>] = [:]
 
     var dataPath: String { storage?.fileURL.path ?? "数据目录不可用" }
+    var canImportBackup: Bool {
+        !busy && !isDemo && startupError == nil && storage != nil && (!isInitialized || !isLocked)
+    }
     var biometricEnabled: Bool { biometricStatus == .enrolled }
     var biometricAvailable: Bool {
         switch biometricStatus { case .enrolled, .notEnrolled: return true; case .unavailable: return false }
@@ -147,6 +150,7 @@ enum CopyFeedback: Equatable { case secret(UUID), address(UUID) }
     init(biometricAccess injectedBiometricAccess: (any BiometricVaultAccessing)? = nil,
          pasteboard: any VaultPasteboard = NSPasteboard.general,
          monotonicNow: @escaping () -> TimeInterval = { ProcessInfo.processInfo.systemUptime },
+         screenLockNotificationCenter: NotificationCenter = DistributedNotificationCenter.default(),
          makeStorage: (URL) throws -> VaultStorage = { try VaultStorage(directory: $0) }) {
         self.monotonicNow = monotonicNow
         self.lastActivity = monotonicNow()
@@ -195,7 +199,7 @@ enum CopyFeedback: Equatable { case secret(UUID), address(UUID) }
             })
         }
         // Locking the screen neither sleeps the Mac nor resigns the session.
-        observers.append(DistributedNotificationCenter.default().addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
+        observers.append(screenLockNotificationCenter.addObserver(forName: Notification.Name("com.apple.screenIsLocked"), object: nil, queue: .main) { [weak self] _ in
             Task { @MainActor in self?.lock() }
         })
         observers.append(NotificationCenter.default.addObserver(forName: NSApplication.willTerminateNotification, object: nil, queue: .main) { [weak self] _ in
@@ -591,9 +595,14 @@ enum CopyFeedback: Equatable { case secret(UUID), address(UUID) }
         } catch { report(error) }
     }
     func importBackup() {
-        guard !busy else { return }
-        guard !isDemo else { errorMessage = "演示版不导入备份，避免混入真实密钥。"; return }
-        if isInitialized && isLocked { errorMessage = "请先解锁现有密钥库，再合并导入备份。"; return }
+        guard canImportBackup else {
+            // Startup failures are already shown inline. In particular, never
+            // open a file panel for a model that failed to acquire its vault.
+            if startupError == nil && !busy {
+                errorMessage = isDemo ? "演示版不导入备份，避免混入真实密钥。" : "请先解锁现有密钥库，再合并导入备份。"
+            }
+            return
+        }
         let generation = epoch
         let requiresUnlockedVault = isInitialized
         let panel = NSOpenPanel(); panel.title = "导入 Keynest 加密备份"
@@ -620,7 +629,7 @@ enum CopyFeedback: Equatable { case secret(UUID), address(UUID) }
     }
     /// Shared by the file-panel path and isolated integration checks.
     func stageImport(_ data: Data) throws {
-        guard !isDemo, !busy else { throw AppError("当前无法导入备份。") }
+        guard canImportBackup else { throw AppError("当前无法导入备份，请先处理启动错误或解锁密钥库。") }
         if isInitialized { try requireUnlocked() }
         guard !data.isEmpty, data.count <= VaultCodec.maximumFileSize else { throw VaultError.invalidFormat }
         importGeneration = UUID(); pendingImport = data; presentingRestore = true

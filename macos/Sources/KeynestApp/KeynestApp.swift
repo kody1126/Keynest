@@ -24,7 +24,7 @@ import AppKit
                 Button("添加密钥…") { model.addNew() }.keyboardShortcut("n").disabled(model.isLocked)
                 Button("添加工具…") { model.addTool() }.keyboardShortcut("n", modifiers: [.command, .shift]).disabled(model.isLocked)
                 Divider()
-                Button("导入加密备份…") { model.importBackup() }.disabled(model.isDemo || (model.isInitialized && model.isLocked))
+                Button("导入加密备份…") { model.importBackup() }.disabled(!model.canImportBackup)
                 Button("导出加密备份…") { model.exportBackup() }.disabled(model.isDemo || model.isLocked)
             }
             CommandGroup(after: .sidebar) {

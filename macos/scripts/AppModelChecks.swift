@@ -180,6 +180,64 @@ private final class AppChecks {
         try expect(pasteboard.value == "external fixture after lock", "A cancelled post-lock expiry must not clear external content")
     }
 
+    private func checkFailedStartup(directory: URL) async throws {
+        let before = try FileManager.default.contentsOfDirectory(atPath: directory.path)
+        let model = AppModel(biometricAccess: FakeBiometricAccess(), pasteboard: FakePasteboard(),
+                             screenLockNotificationCenter: NotificationCenter(), makeStorage: { requested in
+            try self.expect(requested.standardizedFileURL == directory.standardizedFileURL,
+                            "A failed-startup fixture must still receive only the isolated path")
+            throw AppError("Simulated unavailable test directory")
+        })
+        defer { model.lock() }
+        try expect(model.startupError == "Simulated unavailable test directory" && model.errorMessage == nil,
+                   "A startup failure is persistent inline state, not a duplicate alert")
+        try expect(model.isLocked && !model.isInitialized && model.entries.isEmpty && model.tools.isEmpty,
+                   "Failed startup must expose no decrypted state or initialized vault")
+        try expect(!model.canImportBackup, "A startup failure must disable both menu and model import entry points")
+        do {
+            try model.stageImport(Data("fake-backup-never-opened".utf8))
+            throw AppCheckFailure(description: "Failed startup staged an import")
+        } catch is AppError { }
+        await model.create(password: "fake-unavailable-vault-password")
+        await model.unlock(password: "fake-unavailable-vault-password")
+        await model.restore(password: "fake-unavailable-vault-password")
+        try expect(!model.presentingRestore && !model.busy && model.isLocked && model.entries.isEmpty,
+                   "Failed startup cannot open restore UI or turn rejected operations into a session")
+        try expect(try FileManager.default.contentsOfDirectory(atPath: directory.path) == before,
+                   "Failed-startup operations must not create or alter isolated vault files")
+    }
+
+    private func checkSecondInstance(directory: URL) async throws {
+        let url = directory.appendingPathComponent("vault.keynest")
+        let before = try Data(contentsOf: url)
+        let model = AppModel(biometricAccess: FakeBiometricAccess(), pasteboard: FakePasteboard(),
+                             screenLockNotificationCenter: NotificationCenter())
+        defer { model.lock() }
+        try expect(model.startupError?.contains("另一个 Keynest 实例") == true && model.errorMessage == nil,
+                   "A second instance must report its real temporary file-lock failure inline")
+        try expect(!model.canImportBackup && model.isLocked && !model.isInitialized && model.dataPath == "数据目录不可用",
+                   "A second instance must not expose storage or permit recovery over the first instance")
+        do {
+            try model.stageImport(before)
+            throw AppCheckFailure(description: "A second instance staged a replacement backup")
+        } catch is AppError { }
+        await model.create(password: "fake-second-instance-password")
+        await model.restore(password: "fake-second-instance-password")
+        try expect(!model.presentingRestore && !model.busy && model.entries.isEmpty && model.tools.isEmpty,
+                   "Rejected second-instance recovery must not retain a draft or decrypted state")
+        try expect(try Data(contentsOf: url) == before,
+                   "A second instance must leave the first instance's encrypted file unchanged")
+    }
+
+    private func postScreenLock(to center: NotificationCenter, model: AppModel) async throws {
+        // Deliberately use a private, process-local center. Never broadcast a
+        // fake OS lock event that could affect a running user application.
+        model.toast = "Awaiting isolated screen-lock fixture"
+        center.post(name: Notification.Name("com.apple.screenIsLocked"), object: nil)
+        for _ in 0..<100 where model.toast != nil { try await Task.sleep(for: .milliseconds(10)) }
+        try expect(model.toast == nil, "The injected screen-lock observer must run and clear transient state")
+    }
+
     func run() async throws {
         // Refuse to initialize AppModel until a fresh, explicitly supplied
         // /private/tmp vault is proven. Never permit its default data directory.
@@ -209,24 +267,31 @@ private final class AppChecks {
         try expect(Bundle.main.bundleIdentifier != "local.keynest.demo", "Never initialize a demo or real bundle profile")
 
         try await checkClipboardExpiry()
+        try await checkFailedStartup(directory: directory)
 
         let biometric = FakeBiometricAccess()
         let pasteboard = FakePasteboard()
+        let screenLockNotifications = NotificationCenter()
         let directorySync = DirectorySyncControl()
         var uptime: TimeInterval = 100
         let model = AppModel(biometricAccess: biometric, pasteboard: pasteboard, monotonicNow: { uptime },
+                             screenLockNotificationCenter: screenLockNotifications,
                              makeStorage: { try VaultStorage(directory: $0, directorySync: { directorySync.sync($0) }) })
         defer { model.lock() }
         try expect(model.dataPath == directory.standardizedFileURL.appendingPathComponent("vault.keynest").path,
                    "AppModel must use the explicit temporary directory")
-        try expect(model.errorMessage == nil && !model.isInitialized && model.isLocked,
+        try expect(model.startupError == nil && model.errorMessage == nil && !model.isInitialized && model.isLocked,
                    "Isolated model must start without an existing vault")
+        try expect(model.canImportBackup, "A healthy empty vault must still allow recovery from backup")
         try expect(model.filter == .home && model.selectedID == nil && model.homeScope == .all,
                    "An empty model starts on Home without implicitly selecting a credential")
         let password = "Keynest-App-Checks-Only-2026"
         await model.create(password: password)
         try expect(model.errorMessage == nil && model.isInitialized && !model.isLocked,
                    "Create should open an empty encrypted vault")
+        try await checkSecondInstance(directory: directory)
+        try expect(model.canImportBackup && !model.isLocked,
+                   "A rejected second instance must not disable the active instance's import path")
         try expect(model.filter == .home && model.selectedID == nil && model.homeScope == .all,
                    "Creating a vault must keep Home as the default without a selected credential")
 
@@ -553,8 +618,14 @@ private final class AppChecks {
         model.homeScope = .favorites
         model.quickAdd(homePreset)
         model.presentingHomeProviderPicker = true
-        model.lock()
+        model.copySecret(savedEntries[0])
+        try expect(pasteboard.value == savedEntries[0].secret && model.copyFeedback != nil,
+                   "The screen-lock fixture must start with an owned fake clipboard copy")
+        let beforeScreenLock = try Data(contentsOf: directory.appendingPathComponent("vault.keynest"))
+        try await postScreenLock(to: screenLockNotifications, model: model)
         try expect(model.isLocked && model.entries.isEmpty && model.tools.isEmpty, "Lock must clear decrypted entries and tools")
+        try expect(pasteboard.value == nil && !model.canImportBackup,
+                   "Screen lock must clear the fake clipboard and disable imports into the existing vault")
         try expect(model.keychainConfiguration == nil, "Lock must clear decrypted custom platform identifiers and choices")
         try expect(model.homeProviderOrder == nil, "Lock must clear decrypted custom Home ordering")
         try expect(!model.presentingToolSetup && !model.presentingToolEditor && model.editingTool == nil, "Lock must close and clear the tool editor")
@@ -567,6 +638,7 @@ private final class AppChecks {
         try expect(!model.presentingHomeProviderPicker && model.quickAddPreset == nil && model.copyFeedback == nil,
                    "Lock must close quick add and the provider picker and clear copy feedback")
         let lockedFile = try Data(contentsOf: directory.appendingPathComponent("vault.keynest"))
+        try expect(lockedFile == beforeScreenLock, "A screen-lock event must not modify encrypted records")
         do {
             try model.saveKeychainConfiguration(keychain)
             throw AppCheckFailure(description: "Locked configuration save unexpectedly succeeded")
@@ -623,11 +695,11 @@ private final class AppChecks {
         let pendingUnlock = Task { await model.unlockWithBiometrics() }
         for _ in 0..<100 where !biometric.hasPendingAuthentication { try await Task.sleep(for: .milliseconds(10)) }
         try expect(biometric.hasPendingAuthentication, "The fake authentication callback must be pending")
-        model.lock()
+        try await postScreenLock(to: screenLockNotifications, model: model)
         biometric.finishPendingAuthentication()
         await pendingUnlock.value
         try expect(model.isLocked && model.entries.isEmpty && model.tools.isEmpty,
-                   "A late biometric callback must never undo a newer lock")
+                   "A late biometric callback must never undo a newer screen-lock notification")
         let cancelledUnlock = Task { await model.unlockWithBiometrics() }
         for _ in 0..<100 where !biometric.hasPendingAuthentication { try await Task.sleep(for: .milliseconds(10)) }
         try expect(biometric.hasPendingAuthentication, "The second callback must be pending before password fallback")
@@ -727,8 +799,9 @@ private final class AppChecks {
 
         // Publish one complete, local-only item, using the current record by ID.
         var stale = imported; stale.secret = "stale-do-not-copy"
+        let writesBeforeCurrentCopy = pasteboard.writeCount
         model.copySecret(stale)
-        try expect(pasteboard.value == imported.secret && pasteboard.writeCount == 1,
+        try expect(pasteboard.value == imported.secret && pasteboard.writeCount == writesBeforeCurrentCopy + 1,
                    "Copy must publish the current credential exactly once, not a stale snapshot")
         try expect(pasteboard.options.contains(.currentHostOnly),
                    "Copied credentials must explicitly opt out of Universal Clipboard")
@@ -741,7 +814,7 @@ private final class AppChecks {
         model.lock()
         try expect(pasteboard.value == nil && model.copyFeedback == nil, "Lock must clear an owned copied secret")
         model.copySecret(imported)
-        try expect(pasteboard.writeCount == 1, "Locked copy must never republish a supplied credential")
+        try expect(pasteboard.writeCount == writesBeforeCurrentCopy + 1, "Locked copy must never republish a supplied credential")
         model.errorMessage = nil
         await model.unlock(password: replacementPassword)
         model.copySecret(imported)

@@ -128,7 +128,7 @@ Keynest 负责保存和关联凭据，不会自动修改外部工具的配置。
 
 ## 从源码构建
 
-> **源码进展：** `main` 包含 0.12.0 候选版的实时卡片让位与精修 Blender 挂件，最终原生界面验收尚未完成。上方截图及可下载安装包均为 0.11.1。[验证记录](macos/verification.md) · [模型预览与源文件](macos/Resources/KeychainArt/README.md)
+> **源码进展：** `main` 包含 0.12.0（build 16）候选版的实时卡片让位与精修 Blender 挂件，以及锁屏锁定、错误提示和编辑交互修复。启动失败时禁止导入备份；仅修改名称或备注会保留原密钥内容。完整原生界面验收尚未完成。上方截图及可下载安装包均为 0.11.1。[验证记录](macos/verification.md) · [模型预览与源文件](macos/Resources/KeychainArt/README.md)
 
 原生 App 使用 SwiftUI / AppKit，首页钥匙串使用 SceneKit 本地渲染，没有第三方 Swift Package 依赖。需要 macOS 和 Apple Command Line Tools；不需要 Node.js、完整 Xcode 或 Blender。Blender 只用于开发时重建已随项目提供的 [立体资源](macos/Resources/KeychainArt/README.md)。
 

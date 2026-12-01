@@ -132,7 +132,7 @@ This project has not undergone an independent security audit. Encryption at rest
 
 ## Build from source
 
-> **Source preview:** `main` contains the 0.12.0 candidate with live card reordering and refined Blender charms. Final native UI verification is pending; the downloadable release and screenshots above remain 0.11.1. [Verification record](macos/verification.md) · [3D asset previews and source files](macos/Resources/KeychainArt/README.md)
+> **Source preview:** `main` contains the 0.12.0 (build 16) candidate with live card reordering, refined Blender charms, and fixes for screen locking, error messages, and editing. Backup import is disabled after startup failure; editing only metadata preserves the original credential. Full native UI verification is pending; the downloadable release and screenshots above remain 0.11.1. [Verification record](macos/verification.md) · [3D asset previews and source files](macos/Resources/KeychainArt/README.md)
 
 The native app uses SwiftUI and AppKit, with SceneKit rendering the Home keyring locally. There are no third-party Swift Package dependencies. You need macOS and Apple's Command Line Tools; Node.js, a full Xcode installation, and Blender are not required. Blender is used only to regenerate the bundled [3D assets](macos/Resources/KeychainArt/README.md) during development.
 
